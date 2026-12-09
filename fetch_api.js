@@ -8,32 +8,36 @@
 // TODO: Store the API's base URL in a constant
 const API_BASE_URL = "https://matthew-dean-brown.github.io/lifechoices_api/";
 
-// Helper: GitHub Pages sometimes needs .json, sometimes not.
-// This tries /books first, then /books.json if it 404s.
+// The published API exposes its collections together in index.json.
 async function fetchJSON(path) {
-  const url1 = `${API_BASE_URL}${path}`;
-  let response = await fetch(url1);
-
-  // If /books fails, try /books.json
-  if (!response.ok && response.status === 404 && !path.endsWith(".json")) {
-    const url2 = `${API_BASE_URL}${path}.json`;
-    response = await fetch(url2);
-    if (!response.ok) {
-      throw new Error(`Request failed: ${response.status} ${response.statusText} for ${url2}`);
-    }
-    return await response.json();
-  }
-
+  const url = new URL("index.json", API_BASE_URL);
+  const response = await fetch(url);
   if (!response.ok) {
-    throw new Error(`Request failed: ${response.status} ${response.statusText} for ${url1}`);
+    throw new Error(`Request failed: ${response.status} ${response.statusText} for ${url}`);
   }
 
-  return await response.json();
+  const data = await response.json();
+  const [collectionName, id] = path.split("/").filter(Boolean);
+  const collection = unwrap(data, collectionName);
+
+  if (!Array.isArray(collection)) {
+    throw new Error(`Collection "${collectionName}" was not found in the API response`);
+  }
+  if (id !== undefined) {
+    const item = collection.find((entry) => String(entry.id) === id);
+    if (!item) {
+      throw new Error(`Request failed: 404 ${collectionName.slice(0, -1)} with id ${id} not found`);
+    }
+    return item;
+  }
+
+  return collection;
 }
 
 // Helper: API sometimes returns { books: [...] } or just [...]
-function unwrap(data) {
+function unwrap(data, collectionName) {
   if (Array.isArray(data)) return data;
+  if (collectionName && Array.isArray(data[collectionName])) return data[collectionName];
   if (data.books) return data.books;
   if (data.authors) return data.authors;
   if (data.members) return data.members;
@@ -48,22 +52,16 @@ function getYear(book) {
 // ------------------------------------------------
 // 1. TODO: Use fetch() with .then() to get all books and log them to the console
 // ------------------------------------------------
-fetch(`${API_BASE_URL}/books`)
-  .then((response) => {
-    if (!response.ok) {
-      // Try .json version if first one fails
-      return fetch(`${API_BASE_URL}/books.json`);
-    }
-    return response;
-  })
+fetch(new URL("index.json", API_BASE_URL))
   .then((response) => {
     if (!response.ok) {
       throw new Error(`Failed to fetch books: ${response.status} ${response.statusText}`);
     }
-    return response.json();
+    return response;
   })
+  .then((response) => response.json())
   .then((data) => {
-    const books = unwrap(data);
+    const books = unwrap(data, "books");
     console.log("📚 All Books (using .then()):", books);
   })
   .catch((error) => {
@@ -76,7 +74,7 @@ fetch(`${API_BASE_URL}/books`)
 async function fetchAllBooks() {
   try {
     const data = await fetchJSON("/books");
-    const books = unwrap(data);
+    const books = unwrap(data, "books");
     console.log("📚 All Books (using async/await):", books);
     return books;
   } catch (error) {
@@ -96,8 +94,6 @@ async function fetchSingleBook(bookId) {
     try {
       const data = await fetchJSON(`/books/${bookId}`);
       book = Array.isArray(data) ? data[0] : data;
-      // If API returns { books: [...] }, find it
-      if (book && book.books) book = book.books[0];
     } catch (e) {
       // Fallback for static GitHub Pages API: fetch all books and find by id
       const allBooks = await fetchAllBooks();
@@ -122,13 +118,8 @@ async function fetchSingleBook(bookId) {
 // ------------------------------------------------
 async function fetchInvalidBook() {
   try {
-    const response = await fetch(`${API_BASE_URL}/books/999`);
-    // TODO: Check response.ok and throw an error if the request fails
-    if (!response.ok) {
-      throw new Error(`Request failed with status ${response.status} - Book not found!`);
-    }
-    const data = await response.json();
-    console.log(data);
+    const book = await fetchJSON("/books/999");
+    console.log(book);
   } catch (error) {
     console.error("❌ Friendly error - This book does not exist:", error.message);
     // Also show that our fallback logic correctly says it doesn't exist
@@ -155,8 +146,8 @@ async function fetchAuthorsAndMembers() {
       fetchJSON("/members"),
     ]);
 
-    const authors = unwrap(authorsData);
-    const members = unwrap(membersData);
+    const authors = unwrap(authorsData, "authors");
+    const members = unwrap(membersData, "members");
 
     console.log("✍️ All Authors (Promise.all):", authors);
     console.log("👥 All Members (Promise.all):", members);
@@ -172,7 +163,7 @@ async function fetchAuthorsAndMembers() {
 async function fetchLoans() {
   try {
     const data = await fetchJSON("/loans");
-    const loans = unwrap(data);
+    const loans = unwrap(data, "loans");
     console.log("📋 All Loans:", loans);
     return loans;
   } catch (error) {
